@@ -78,17 +78,9 @@ const (
 	Capability_H264_Decode_422_10bit      Capability = 24
 	Capability_H264_Decode_420_10bit      Capability = 25
 	Capability_SegmentSlicing             Capability = 26
-	Capability_TextToImage                Capability = 27
-	Capability_ImageToImage               Capability = 28
-	Capability_ImageToVideo               Capability = 29
-	Capability_Upscale                    Capability = 30
-	Capability_AudioToText                Capability = 31
-	Capability_SegmentAnything2           Capability = 32
-	Capability_LLM                        Capability = 33
-	Capability_ImageToText                Capability = 34
-	Capability_LiveVideoToVideo           Capability = 35
-	Capability_TextToSpeech               Capability = 36
-	Capability_BYOC                       Capability = 37
+	// 27-34 and 36 reserved (were batch AI pipelines); do not reuse.
+	Capability_LiveVideoToVideo Capability = 35
+	// 37 reserved (was BYOC); do not reuse.
 )
 
 var CapabilityNameLookup = map[Capability]string{
@@ -120,17 +112,7 @@ var CapabilityNameLookup = map[Capability]string{
 	Capability_H264_Decode_422_10bit:      "H264 Decode YUV422 10-bit",
 	Capability_H264_Decode_420_10bit:      "H264 Decode YUV420 10-bit",
 	Capability_SegmentSlicing:             "Segment slicing",
-	Capability_TextToImage:                "Text to image",
-	Capability_ImageToImage:               "Image to image",
-	Capability_ImageToVideo:               "Image to video",
-	Capability_Upscale:                    "Upscale",
-	Capability_AudioToText:                "Audio to text",
-	Capability_SegmentAnything2:           "Segment anything 2",
-	Capability_LLM:                        "Llm",
-	Capability_ImageToText:                "Image to text",
 	Capability_LiveVideoToVideo:           "Live video to video",
-	Capability_TextToSpeech:               "Text to speech",
-	Capability_BYOC:                       "byoc",
 }
 
 var CapabilityTestLookup = map[Capability]CapabilityTest{
@@ -216,14 +198,6 @@ func OptionalCapabilities() []Capability {
 		Capability_H264_Decode_444_10bit,
 		Capability_H264_Decode_422_10bit,
 		Capability_H264_Decode_420_10bit,
-		Capability_TextToImage,
-		Capability_ImageToImage,
-		Capability_ImageToVideo,
-		Capability_Upscale,
-		Capability_AudioToText,
-		Capability_SegmentAnything2,
-		Capability_ImageToText,
-		Capability_TextToSpeech,
 	}
 }
 
@@ -539,23 +513,33 @@ func (c *Capabilities) ToNetCapabilities() *net.Capabilities {
 	return netCaps
 }
 
+// maxCapabilityWords bounds the length of a peer-supplied capability
+// bitstring before it is expanded into a map one entry per set bit. Real
+// capabilities use a single 64-bit word (the highest id is well under 64);
+// 64 words (4096 ids) is far more than any legitimate peer sends.
+const maxCapabilityWords = 64
+
 func CapabilitiesFromNetCapabilities(caps *net.Capabilities) *Capabilities {
 	if caps == nil {
 		return nil
 	}
+	bitstring := caps.Bitstring
+	if len(bitstring) > maxCapabilityWords {
+		bitstring = bitstring[:maxCapabilityWords]
+	}
 	coreCaps := &Capabilities{
-		bitstring:   caps.Bitstring,
+		bitstring:   bitstring,
 		mandatories: caps.Mandatories,
 		capacities:  make(map[Capability]int),
 		version:     caps.Version,
 		constraints: Constraints{minVersion: caps.Constraints.GetMinVersion(), perCapability: make(PerCapabilityConstraints)},
 	}
-	if caps.Capacities == nil || len(caps.Capacities) == 0 {
+	if len(caps.Capacities) == 0 {
 		// build capacities map if not present (struct received from previous versions)
-		for arrIdx := 0; arrIdx < len(caps.Bitstring); arrIdx++ {
+		for arrIdx := 0; arrIdx < len(bitstring); arrIdx++ {
 			for capIdx := 0; capIdx < 64; capIdx++ {
 				capInt := arrIdx*64 + capIdx
-				if caps.Bitstring[arrIdx]&uint64(1<<capIdx) > 0 {
+				if bitstring[arrIdx]&uint64(1<<capIdx) > 0 {
 					coreCaps.capacities[Capability(capInt)] = 1
 				}
 			}

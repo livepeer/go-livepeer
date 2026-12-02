@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"io/ioutil"
-	"math/rand"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -107,19 +106,18 @@ func TestRemoteTranscoder_Profiles(t *testing.T) {
 	}))
 	defer ts.Close()
 	parsedURL, _ := url.Parse(ts.URL)
-	common.PkgRNG = rand.New(rand.NewSource(123))
 	runTranscode(node, parsedURL.Host, httpc, notify)
 	assert.Equal(2, segmentRead)
 	assert.Equal(2, tr.called)
 	assert.NotNil(body)
 	assert.Equal("742", headers.Get("TaskId"))
 	assert.Equal("999", headers.Get("Pixels"))
-	assert.Equal("multipart/mixed; boundary=9259515bf7025a291b00", headers.Get("Content-Type"))
 	assert.Equal(node.OrchSecret, headers.Get("Credentials"))
 	assert.Equal(protoVerLPT, headers.Get("Authorization"))
 	mediaType, params, err := mime.ParseMediaType(headers.Get("Content-Type"))
 	assert.Equal("multipart/mixed", mediaType)
 	assert.NoError(err)
+	assert.Len(params["boundary"], 20) // common.RandName: 10 random bytes as hex
 	mr := multipart.NewReader(bytes.NewReader(body), params["boundary"])
 	var i int
 	for {
@@ -156,8 +154,9 @@ func TestTranscodeResults_ErrorsWhenAuthHeaderMissing(t *testing.T) {
 
 func TestTranscodeResults_ErrorsWhenCredentialsInvalid(t *testing.T) {
 	var l lphttp
-	l.orchestrator = newStubOrchestrator()
-	l.orchestrator.TranscoderSecret()
+	orch := newStubOrchestrator()
+	orch.secret = "verbigsecret"
+	l.orchestrator = orch
 	var w = httptest.NewRecorder()
 
 	r, err := http.NewRequest(http.MethodGet, "/TranscodeResults", nil)
@@ -171,10 +170,9 @@ func TestTranscodeResults_ErrorsWhenCredentialsInvalid(t *testing.T) {
 	require.Contains(t, w.Body.String(), "Unauthorized")
 }
 
-func TestTranscodeResults_ErrorsWhenContentTypeMissing(t *testing.T) {
+func TestTranscodeResults_ErrorsWhenSecretNotConfigured(t *testing.T) {
 	var l lphttp
 	l.orchestrator = newStubOrchestrator()
-	l.orchestrator.TranscoderSecret()
 	var w = httptest.NewRecorder()
 
 	r, err := http.NewRequest(http.MethodGet, "/TranscodeResults", nil)
@@ -184,14 +182,15 @@ func TestTranscodeResults_ErrorsWhenContentTypeMissing(t *testing.T) {
 	r.Header.Set("Credentials", "")
 
 	l.TranscodeResults(w, r)
-	require.Equal(t, http.StatusUnsupportedMediaType, w.Code)
-	require.Contains(t, w.Body.String(), "mime: no media type")
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+	require.Contains(t, w.Body.String(), "Unauthorized")
 }
 
-func TestTranscodeResults_ErrorsWhenTaskIDMissing(t *testing.T) {
+func TestTranscodeResults_ErrorsWhenCredentialsEmpty(t *testing.T) {
 	var l lphttp
-	l.orchestrator = newStubOrchestrator()
-	l.orchestrator.TranscoderSecret()
+	orch := newStubOrchestrator()
+	orch.secret = "verbigsecret"
+	l.orchestrator = orch
 	var w = httptest.NewRecorder()
 
 	r, err := http.NewRequest(http.MethodGet, "/TranscodeResults", nil)
@@ -199,6 +198,74 @@ func TestTranscodeResults_ErrorsWhenTaskIDMissing(t *testing.T) {
 
 	r.Header.Set("Authorization", protoVerLPT)
 	r.Header.Set("Credentials", "")
+
+	l.TranscodeResults(w, r)
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+	require.Contains(t, w.Body.String(), "Unauthorized")
+}
+
+type stubRegisterTranscoderStream struct {
+	net.Transcoder_RegisterTranscoderServer
+}
+
+func (s *stubRegisterTranscoderStream) Context() context.Context {
+	return context.Background()
+}
+
+func TestRegisterTranscoder_ChecksSecret(t *testing.T) {
+	tests := []struct {
+		name       string
+		orchSecret string
+		reqSecret  string
+		wantErr    error
+	}{
+		{name: "not configured", orchSecret: "", reqSecret: "", wantErr: errSecret},
+		{name: "wrong secret", orchSecret: "verbigsecret", reqSecret: "wrong", wantErr: errSecret},
+		{name: "empty secret sent", orchSecret: "verbigsecret", reqSecret: "", wantErr: errSecret},
+		{name: "matching secret", orchSecret: "verbigsecret", reqSecret: "verbigsecret"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			orch := newStubOrchestrator()
+			orch.secret = tt.orchSecret
+			l := lphttp{orchestrator: orch}
+
+			err := l.RegisterTranscoder(&net.RegisterRequest{Secret: tt.reqSecret, Capacity: 1}, &stubRegisterTranscoderStream{})
+			require.Equal(t, tt.wantErr, err)
+		})
+	}
+}
+
+func TestTranscodeResults_ErrorsWhenContentTypeMissing(t *testing.T) {
+	var l lphttp
+	orch := newStubOrchestrator()
+	orch.secret = "verbigsecret"
+	l.orchestrator = orch
+	var w = httptest.NewRecorder()
+
+	r, err := http.NewRequest(http.MethodGet, "/TranscodeResults", nil)
+	require.NoError(t, err)
+
+	r.Header.Set("Authorization", protoVerLPT)
+	r.Header.Set("Credentials", "verbigsecret")
+
+	l.TranscodeResults(w, r)
+	require.Equal(t, http.StatusUnsupportedMediaType, w.Code)
+	require.Contains(t, w.Body.String(), "mime: no media type")
+}
+
+func TestTranscodeResults_ErrorsWhenTaskIDMissing(t *testing.T) {
+	var l lphttp
+	orch := newStubOrchestrator()
+	orch.secret = "verbigsecret"
+	l.orchestrator = orch
+	var w = httptest.NewRecorder()
+
+	r, err := http.NewRequest(http.MethodGet, "/TranscodeResults", nil)
+	require.NoError(t, err)
+
+	r.Header.Set("Authorization", protoVerLPT)
+	r.Header.Set("Credentials", "verbigsecret")
 	r.Header.Set("Content-Type", "video/mp4")
 
 	l.TranscodeResults(w, r)
@@ -208,15 +275,16 @@ func TestTranscodeResults_ErrorsWhenTaskIDMissing(t *testing.T) {
 
 func TestTranscodeResults_ErrorsWhenPixelsHeaderMissing(t *testing.T) {
 	var l lphttp
-	l.orchestrator = newStubOrchestrator()
-	l.orchestrator.TranscoderSecret()
+	orch := newStubOrchestrator()
+	orch.secret = "verbigsecret"
+	l.orchestrator = orch
 	var w = httptest.NewRecorder()
 
 	r, err := http.NewRequest(http.MethodGet, "/TranscodeResults", nil)
 	require.NoError(t, err)
 
 	r.Header.Set("Authorization", protoVerLPT)
-	r.Header.Set("Credentials", "")
+	r.Header.Set("Credentials", "verbigsecret")
 	r.Header.Set("Content-Type", "video/mp4")
 	r.Header.Set("TaskId", "123")
 
