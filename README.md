@@ -8,7 +8,11 @@
 [![Go Report Card](https://goreportcard.com/badge/github.com/livepeer/go-livepeer)](https://goreportcard.com/report/github.com/livepeer/go-livepeer)
 [![Discord](https://img.shields.io/discord/423160867534929930.svg?style=flat-square)](https://discord.gg/55SZFEEH5y)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
-[![Contributions welcome](https://img.shields.io/badge/contributions-welcome-orange.svg?style=flat-square)](CONTRIBUTING.md)
+
+> [!WARNING]
+> **go-livepeer is deprecated and no longer supported.** It is replaced by the [Livepeer node stack](https://github.com/livepeer/node), and security fixes ended on November 30, 2026. See the [deprecation announcement](https://discord.com/channels/423160867534929930/426106677650128898/1569365777923186771) for details.
+>
+> If you still run go-livepeer, migrate to [livepeer/node](https://github.com/livepeer/node), then stop all go-livepeer processes. Do not run go-livepeer releases or Docker images: they receive no further security fixes.
 
 The Livepeer project aims to deliver a live video-streaming network protocol
 that is fully decentralized, highly scalable and crypto-token incentivized to
